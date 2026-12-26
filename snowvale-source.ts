@@ -427,12 +427,46 @@ document.getElementById("keepBtn").addEventListener("click", () => {
   document.getElementById("winScreen").style.display = "none";
 });
 
+/* ---------- touch controls ---------- */
+const touchMove = { x: 0, y: 0 };
+if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) {
+  document.body.classList.add("touch");
+}
+window.addEventListener("touchstart", () => document.body.classList.add("touch"), { once: true, passive: true });
+(function setupJoystick() {
+  const joy = document.getElementById("joy");
+  const knob = document.getElementById("joyKnob");
+  let activeId = null;
+  function setFromEvent(e) {
+    const r = joy.getBoundingClientRect();
+    let dx = e.clientX - (r.left + r.width / 2);
+    let dy = e.clientY - (r.top + r.height / 2);
+    const max = r.width / 2 - 10;
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+    knob.style.transform = "translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))";
+    const dead = 8;
+    touchMove.x = Math.abs(dx) < dead ? 0 : dx / max;
+    touchMove.y = Math.abs(dy) < dead ? 0 : dy / max;
+  }
+  function reset() {
+    activeId = null; touchMove.x = 0; touchMove.y = 0;
+    knob.style.transform = "translate(-50%,-50%)";
+  }
+  joy.addEventListener("pointerdown", (e) => { activeId = e.pointerId; joy.setPointerCapture(activeId); setFromEvent(e); e.preventDefault(); });
+  joy.addEventListener("pointermove", (e) => { if (e.pointerId === activeId) setFromEvent(e); });
+  joy.addEventListener("pointerup", reset);
+  joy.addEventListener("pointercancel", reset);
+})();
+document.getElementById("talkBtn").addEventListener("click", (e) => { e.preventDefault(); ensureAudio(); interact(); });
+document.getElementById("mapBtn").addEventListener("click", (e) => { e.preventDefault(); if (game.started) game.mapOpen = !game.mapOpen; });
+
 function startGame() {
   if (game.started) return;
   ensureAudio();
   game.started = true;
   document.getElementById("startScreen").style.display = "none";
-  toast("Welcome to Snowvale! Talk to the townsfolk — press E.");
+  toast("Welcome to Snowvale! Follow the gold arrow to your first townsfolk.");
 }
 
 function toast(text) {
@@ -509,7 +543,8 @@ function update(dt) {
     if (game.keys["d"] || game.keys["arrowright"]) dx += 1;
     if (game.keys["w"] || game.keys["arrowup"]) dy -= 1;
     if (game.keys["s"] || game.keys["arrowdown"]) dy += 1;
-    const running = game.keys["shift"];
+    dx += touchMove.x; dy += touchMove.y;
+    const running = game.keys["shift"] || Math.hypot(touchMove.x, touchMove.y) > 0.92;
     const speed = running ? 330 : 205;
     player.moving = dx !== 0 || dy !== 0;
     if (player.moving) {
@@ -549,7 +584,7 @@ function update(dt) {
       c.taken = true;
       game.crystalsGot++;
       chime([1319, 1568]);
-      toast("Snow crystal collected (" + game.crystalsGot + "/12)");
+      toast(game.crystalsGot >= 12 ? "◆ All 12 snow crystals found! Snowvale sparkles." : "Snow crystal collected (" + game.crystalsGot + "/12)");
     }
   }
 
@@ -1069,6 +1104,32 @@ function drawHud(t) {
       ctx.fillStyle = "#ffe9b8";
       ctx.textAlign = "center";
       ctx.fillText(label, VIEW_W / 2, VIEW_H - 70);
+    }
+  }
+
+  // opening guidance: edge arrow toward nearest townsfolk not yet met
+  if (!game.dialog && !game.mapOpen && npcs.every(n => n.state === "new")) {
+    let target = null, bestD = Infinity;
+    for (const npc of npcs) {
+      const d = dist(player.x, player.y, npc.x, npc.y);
+      if (d < bestD) { bestD = d; target = npc; }
+    }
+    if (target && bestD > 110) {
+      const ang = Math.atan2(target.y - player.y, target.x - player.x);
+      const ax = VIEW_W / 2 + Math.cos(ang) * 150;
+      const ay = VIEW_H / 2 + Math.sin(ang) * 110 + Math.sin(t * 4) * 5;
+      ctx.save();
+      ctx.translate(ax, ay); ctx.rotate(ang);
+      ctx.fillStyle = "#ffd94d";
+      ctx.strokeStyle = "rgba(24,36,60,0.8)"; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(18, 0); ctx.lineTo(-10, -11); ctx.lineTo(-4, 0); ctx.lineTo(-10, 11);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+      ctx.font = "bold 14px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText("Find " + target.name.split(" ")[0] + "  !", ax, ay + 34);
     }
   }
 
